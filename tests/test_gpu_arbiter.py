@@ -1,45 +1,55 @@
-"""Tests del arbiter: el start se reintenta dentro de la ventana de wake."""
+"""El arbiter hace un solo intento y reporta el rechazo del broker."""
+
+import asyncio
+import subprocess
 
 from comfyui_mcp import gpu_arbiter
 
 
-async def test_start_se_reintenta_dentro_de_la_ventana(monkeypatch):
-    monkeypatch.setattr(gpu_arbiter, "_START_FLOOR_S", 0)
-    monkeypatch.setattr(gpu_arbiter, "_WAKE_POLL_S", 0)
-    monkeypatch.setattr(gpu_arbiter, "_WAKE_TIMEOUT_S", 30)
+def test_arranque_exitoso_sin_reintentos(monkeypatch):
     starts = []
-    resets = []
 
-    def fake_run(cmd, **kw):
-        if "start" in cmd:
-            starts.append(cmd)
-        if "reset-failed" in cmd:
-            resets.append(cmd)
+    def fake_start():
+        starts.append(1)
+        return type("Result", (), {"returncode": 0})()
 
-    respuestas = iter([False, False, True])
+    responses = iter([False, True])
 
-    async def fake_reachable():
-        return next(respuestas)
+    async def reachable():
+        return next(responses)
 
-    monkeypatch.setattr(gpu_arbiter.subprocess, "run", fake_run)
-    monkeypatch.setattr(gpu_arbiter.comfy_client, "reachable", fake_reachable)
+    monkeypatch.setattr(gpu_arbiter, "_start", fake_start)
+    monkeypatch.setattr(gpu_arbiter, "_start_failure", lambda: None)
+    monkeypatch.setattr(gpu_arbiter.comfy_client, "reachable", reachable)
 
-    assert await gpu_arbiter.ensure_comfyui_running() is None
-    assert len(starts) >= 2, "el start debe reintentarse dentro de la ventana"
-    assert len(resets) >= 2, "cada intento debe despejar el rate-limit antes"
+    assert asyncio.run(gpu_arbiter.ensure_comfyui_running()) is None
+    assert len(starts) == 1
 
 
-async def test_error_nombra_la_causa_cuando_no_despierta(monkeypatch):
-    monkeypatch.setattr(gpu_arbiter, "_START_FLOOR_S", 5)
-    monkeypatch.setattr(gpu_arbiter, "_WAKE_POLL_S", 0)
-    monkeypatch.setattr(gpu_arbiter, "_WAKE_TIMEOUT_S", 0.2)
+def test_rechazo_de_gpu_no_reintenta(monkeypatch):
+    starts = []
 
-    async def nunca():
+    def fake_start():
+        starts.append(1)
+        return type("Result", (), {"returncode": 0})()
+
+    async def unreachable():
         return False
 
-    monkeypatch.setattr(gpu_arbiter.subprocess, "run", lambda cmd, **kw: None)
-    monkeypatch.setattr(gpu_arbiter.comfy_client, "reachable", nunca)
+    monkeypatch.setattr(gpu_arbiter, "_start", fake_start)
+    monkeypatch.setattr(gpu_arbiter, "_start_failure", lambda: "GPU ocupada")
+    monkeypatch.setattr(gpu_arbiter.comfy_client, "reachable", unreachable)
 
-    err = await gpu_arbiter.ensure_comfyui_running()
-    assert err is not None
-    assert "GPU Broker" in err and "VRAM" in err
+    error = asyncio.run(gpu_arbiter.ensure_comfyui_running())
+    assert "GPU ocupada" in error
+    assert len(starts) == 1
+
+
+def test_detecta_exec_condition_75(monkeypatch):
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(
+            cmd, 0, "ActiveState=inactive\nExecCondition={ code=exited ; status=75 }", ""
+        )
+
+    monkeypatch.setattr(gpu_arbiter.subprocess, "run", fake_run)
+    assert "GPU ocupada" in gpu_arbiter._start_failure()
