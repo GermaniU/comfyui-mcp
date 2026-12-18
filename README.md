@@ -86,6 +86,16 @@ source .venv/bin/activate
 uv pip install -e .
 ```
 
+### Docker (MCP Registry)
+
+```bash
+docker run -i --rm ghcr.io/germaniu/comfyui-mcp:0.1.1 --stdio
+```
+
+> `--stdio` es obligatorio para clientes MCP por stdio (Claude Code, Claude Desktop, Cursor). Sin él, el contenedor arranca en modo HTTP en el puerto `8201` y el cliente stdio no recibe respuesta.
+>
+> Ninguna variable de entorno es obligatoria en modo stdio: `COMFYUI_URL` (default `http://127.0.0.1:8188`; dentro del contenedor apúntala al host que corre ComfyUI, p. ej. `http://host.docker.internal:8188`), `COMFYUI_PUBLIC_URL` (opcional) y `MCP_AUTH_TOKEN` (opcional, solo aplica en modo HTTP).
+
 ---
 
 ## ⚙️ Configuración (Variables de Entorno)
